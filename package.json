@@ -1,0 +1,47 @@
+{
+  "name": "truck-journey-3d",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "android:sync": "VITE_UNLOCK_ALL=true npm run build && npx cap sync android",
+    "android:open": "npx cap open android",
+    "android:release": "VITE_ADS_TEST=false npm run build && npx cap sync android && cd android && ./gradlew bundleRelease",
+    "android:apk": "VITE_UNLOCK_ALL=true npm run build && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "assets": "npx capacitor-assets generate --android --iconBackgroundColor '#f59e0b' --splashBackgroundColor '#0b0f14'",
+    "verify": "node scripts/verify-gameplay.mjs"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "^8.5.1",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/splash-screen": "^8.0.2",
+    "@fontsource/inter": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/rajdhani": "^5.3.1",
+    "@types/three": "^0.187.0",
+    "clsx": "2.1.1",
+    "lucide-react": "^1.88.0",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "tailwind-merge": "3.4.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.6.3",
+    "@tailwindcss/vite": "4.1.17",
+    "@types/node": "22.19.17",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.1.1",
+    "tailwindcss": "4.1.17",
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  }
+}
