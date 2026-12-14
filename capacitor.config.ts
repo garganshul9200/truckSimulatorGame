@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   // Play Store package name. Change it BEFORE your first upload - it can never change afterwards.
-  appId: 'com.truckjourney3d.game',
+  appId: 'com.truckSimulator.game',
   appName: 'Truck Journey 3D',
   webDir: 'dist',
   android: {

@@ -65,7 +65,7 @@ Back up the `.jks` and passwords somewhere safe. `keystore.properties` and `*.jk
 ## 6. Play Console
 
 1. **Create app** → Game → Free → name *Truck Journey 3D*.
-2. **Package name** is `com.truckjourney3d.game` (set in `capacitor.config.ts` + `android/app/build.gradle`).
+2. **Package name** is `com.truckSimulator.game` (set in `capacitor.config.ts` + `android/app/build.gradle`).
    Change it now if you want a different one — it is permanent after the first upload.
 3. **Store listing**: use `store-listing/` (icon-512, feature graphic, 5 screenshots) and the text in `store-listing/listing.md`.
 4. **App content**:

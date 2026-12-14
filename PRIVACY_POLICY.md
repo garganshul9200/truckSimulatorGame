@@ -2,7 +2,7 @@
 
 _Last updated: [DATE]_
 
-Truck Journey 3D ("the game") is developed by **[YOUR NAME]** ("we"). This policy explains what data the game handles.
+Truck Journey 3D ("the game") is developed by **Anshul Thakur** ("we"). This policy explains what data the game handles.
 
 ## Data the game stores
 Your game progress (coins, unlocked trucks, levels, settings) is saved **only on your device**. We do not run servers,
@@ -30,4 +30,4 @@ The game is not directed at children under 13, and we do not knowingly collect p
 We may update this policy; the new version will be posted at this address with a new "Last updated" date.
 
 ## Contact
-Questions: **[YOUR EMAIL]**
+Questions: **anshuwebnetwork@gmail.com**

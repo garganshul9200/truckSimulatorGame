@@ -1,4 +1,4 @@
-package com.truckjourney3d.game;
+package com.truckSimulator.game;
 
 import android.os.Build;
 import android.os.Bundle;

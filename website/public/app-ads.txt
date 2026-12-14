@@ -1,0 +1,5 @@
+# app-ads.txt for Truck Journey 3D
+# AdMob uses this file to verify you own the app. Replace the line below with the exact
+# line from AdMob → Apps → View all apps → app-ads.txt → "How to set up app-ads.txt",
+# remove the leading "#", then redeploy.
+# google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0

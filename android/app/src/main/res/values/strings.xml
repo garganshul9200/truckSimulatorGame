@@ -2,8 +2,8 @@
 <resources>
     <string name="app_name">Truck Journey 3D</string>
     <string name="title_activity_main">Truck Journey 3D</string>
-    <string name="package_name">com.truckjourney3d.game</string>
-    <string name="custom_url_scheme">com.truckjourney3d.game</string>
+    <string name="package_name">com.truckSimulator.game</string>
+    <string name="custom_url_scheme">com.truckSimulator.game</string>
     <!-- TODO: replace with YOUR AdMob App ID before release. This one is Google's public test App ID. -->
-    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+    <string name="admob_app_id">ca-app-pub-2848005220802634~2052302783</string>
 </resources>

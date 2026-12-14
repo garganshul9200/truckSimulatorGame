@@ -15,16 +15,16 @@ export const USE_TEST_ADS = import.meta.env.VITE_ADS_TEST !== 'false';
 
 /** Google's public sample ad units (safe for development). */
 const TEST_UNITS = {
-  banner: 'ca-app-pub-3940256099942544/9214589741', // adaptive banner
-  interstitial: 'ca-app-pub-3940256099942544/1033173712',
-  rewarded: 'ca-app-pub-3940256099942544/5224354917',
+  banner: 'ca-app-pub-2848005220802634/6778015851',
+  interstitial: 'ca-app-pub-2848005220802634/5648767010',
+  rewarded: 'ca-app-pub-2848005220802634/1585719726',
 };
 
 /** TODO: replace with your own AdMob ad unit IDs. */
 const PRODUCTION_UNITS = {
-  banner: 'ca-app-pub-XXXXXXXXXXXXXXXX/BBBBBBBBBB',
-  interstitial: 'ca-app-pub-XXXXXXXXXXXXXXXX/IIIIIIIIII',
-  rewarded: 'ca-app-pub-XXXXXXXXXXXXXXXX/RRRRRRRRRR',
+  banner: 'ca-app-pub-2848005220802634/6778015851',
+  interstitial: 'ca-app-pub-2848005220802634/5648767010',
+  rewarded: 'ca-app-pub-2848005220802634/1585719726',
 };
 
 export const AD_UNITS = USE_TEST_ADS ? TEST_UNITS : PRODUCTION_UNITS;

@@ -1,0 +1,27 @@
+{
+  "hosting": {
+    "public": "public",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "cleanUrls": true,
+    "trailingSlash": false,
+    "redirects": [
+      { "source": "/privacy", "destination": "/privacy-policy", "type": 301 },
+      { "source": "/privacy_policy", "destination": "/privacy-policy", "type": 301 },
+      { "source": "/terms-and-conditions", "destination": "/terms", "type": 301 },
+      { "source": "/tos", "destination": "/terms", "type": 301 }
+    ],
+    "headers": [
+      {
+        "source": "**/*.@(webp|png|jpg|css)",
+        "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
+      },
+      {
+        "source": "**",
+        "headers": [
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+        ]
+      }
+    ]
+  }
+}

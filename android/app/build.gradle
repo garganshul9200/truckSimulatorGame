@@ -8,10 +8,10 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.truckjourney3d.game"
+    namespace = "com.truckSimulator.game"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.truckjourney3d.game"
+        applicationId "com.truckSimulator.game"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // bump versionCode by 1 for EVERY upload to Play Console

@@ -102,5 +102,6 @@ app/src/main/res/xml/config.xml
 
 # release signing - never commit
 keystore.properties
+upload-key-credentials.txt
 *.jks
 *.keystore
