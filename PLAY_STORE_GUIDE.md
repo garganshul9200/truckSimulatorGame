@@ -31,66 +31,7 @@ npm run android:open     # opens Android Studio -> press Run with the phone conn
 ```
 While `VITE_ADS_TEST` is not `false`, Google's sample ad units are used: they always fill and are safe to click.
 
-## 3. AdMob (real ads = real money)
-
-1. https://admob.google.com → **Apps → Add app** → Android → "not listed yet" → name *Truck Journey 3D*.
-2. Copy the **App ID** (`ca-app-pub-…~…`) into `android/app/src/main/res/values/strings.xml` → `admob_app_id`.
-3. Create 3 ad units and paste their IDs into `src/ads/adConfig.ts` → `PRODUCTION_UNITS`:
-   - **Banner** (shown only on menu screens, never while driving)
-   - **Interstitial** (at most every 3rd mission result, ≥ 2 min apart, never in the first 3 missions)
-   - **Rewarded** (2× coins, Second Chance revive, free coins ×5/day, watch-to-unlock skins)
-4. AdMob → **Privacy & messaging → GDPR**: create and publish a consent message for this app (the game shows it automatically
-   on first launch in EEA/UK; players can reopen it from Settings → "Ad Privacy Choices").
-5. After the Play listing is live: link the app in AdMob, and add **app-ads.txt** to the website you list as "developer website".
-6. Never tap your own live ads. Add your phone as a test device in AdMob → Settings → Test devices.
-
-Frequency rules are all in `AD_RULES` in `src/ads/adConfig.ts` if you want more or fewer ads.
-
-## 4. Upload key (sign the release)
-
-```bash
-keytool -genkeypair -v -keystore truckjourney-upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000
-cp android/keystore.properties.example android/keystore.properties   # then fill in passwords + path
-```
-Back up the `.jks` and passwords somewhere safe. `keystore.properties` and `*.jks` are git-ignored.
-
-## 5. Build the release bundle (.aab)
-
-1. Bump `versionCode` (+1 every upload) and `versionName` in `android/app/build.gradle`, and `APP_VERSION` in `src/appInfo.ts`.
-2. ```bash
-   npm run android:release        # production ads, builds android/app/build/outputs/bundle/release/app-release.aab
-   ```
-   (Or in Android Studio: Build → Generate Signed App Bundle.)
-
-## 6. Play Console
-
-1. **Create app** → Game → Free → name *Truck Journey 3D*.
-2. **Package name** is `com.truckSimulator.game` (set in `capacitor.config.ts` + `android/app/build.gradle`).
-   Change it now if you want a different one — it is permanent after the first upload.
-3. **Store listing**: use `store-listing/` (icon-512, feature graphic, 5 screenshots) and the text in `store-listing/listing.md`.
-4. **App content**:
-   - Privacy policy: host `PRIVACY_POLICY.md` (GitHub Pages / Google Sites) and paste the URL here and in `src/appInfo.ts`.
-   - Ads: **Yes, contains ads**.
-   - Target audience: **13+** (choosing under-13 triggers the Families policy and different ad rules).
-   - Content rating (IARC): cartoon vehicle crashes, no violence against people, no user chat, no purchases → usually *Everyone / 3+*.
-   - Data safety: see table below.
-   - Advertising ID: **Yes** — used for advertising (AdMob).
-5. **Testing → Closed testing**: upload the .aab. *New personal developer accounts must keep at least 12 testers opted in
-   for 14 continuous days before applying for production.* Invite 15–20 people to be safe.
-6. **Production**: after the closed test, apply for production access, then roll out.
-
-### Data safety answers (AdMob SDK, no accounts, saves only on the device)
-
-| Data type | Collected | Shared | Purpose |
-|---|---|---|---|
-| Device or other IDs (Advertising ID) | Yes | Yes (Google AdMob) | Advertising, analytics, fraud prevention |
-| App interactions / diagnostics (by AdMob SDK) | Yes | Yes | Advertising, analytics |
-| Approximate location (IP-derived, by AdMob SDK) | Yes | Yes | Advertising |
-| Personal info, messages, photos, contacts | No | No | — |
-
-Data is encrypted in transit: Yes. Users can request deletion: game progress is only on the device (uninstall deletes it).
-
-## 7. Updating later
+## Updating later
 
 Change code → bump `versionCode` → `npm run android:release` → upload in Play Console.
 Regenerate icon / splash after editing `assets/*.png`: `npm run assets`.
