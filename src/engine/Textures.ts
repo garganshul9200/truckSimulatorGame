@@ -645,3 +645,26 @@ export function waterBump(): THREE.CanvasTexture {
   cache.set('water', set.bump);
   return set.bump;
 }
+
+/**
+ * Very low-contrast surface noise for vehicle paint. Used as a roughness map: it breaks up the
+ * mirror-perfect clearcoat just enough that large flat panels stop reading as moulded plastic,
+ * without being visible as a texture in its own right.
+ */
+export function paintSurface(): THREE.CanvasTexture {
+  const hit = cache.get('paintsurf') as THREE.CanvasTexture | undefined;
+  if (hit) return hit;
+  const set = buildSet(256, 256, (u, v, x, y, o) => {
+    const orangePeel = tfbm(u, v, 18, 3, 909);
+    const fine = hash2(x, y, 77);
+    const k = 0.78 + 0.3 * orangePeel + 0.08 * fine;
+    o.r = o.g = o.b = k;
+    o.h = orangePeel;
+    o.rough = k;
+  });
+  set.rough.wrapS = THREE.RepeatWrapping;
+  set.rough.wrapT = THREE.RepeatWrapping;
+  set.rough.repeat.set(3, 3);
+  cache.set('paintsurf', set.rough);
+  return set.rough;
+}

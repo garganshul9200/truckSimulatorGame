@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DecalStyle, HeadlightStyle, TruckClassId, TruckCustomisation } from '../data/types';
-import { plankTexture, plateTexture, treadTexture } from './Textures';
+import { paintSurface, plankTexture, plateTexture, treadTexture } from './Textures';
 import { truckModelOf } from '../data/trucks';
 
 export interface BuiltTruck {
@@ -43,28 +44,114 @@ const std = (color: THREE.ColorRepresentation, rough: number, metal: number): TH
 
 const paintMat = (color: string, rough = 0.34): THREE.MeshPhysicalMaterial =>
   cached(`paint:${color}:${rough}`, () =>
-    new THREE.MeshPhysicalMaterial({ color, roughness: rough, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.07 })
+    new THREE.MeshPhysicalMaterial({
+      color,
+      roughness: rough,
+      metalness: 0.16, // a hint of metallic flake, not a metal shell
+      clearcoat: 1,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.6,
+      roughnessMap: paintSurface(),
+    })
   );
 
 const glassMat = (): THREE.MeshPhysicalMaterial =>
   cached('glass', () =>
     new THREE.MeshPhysicalMaterial({
-      color: 0x0c141c,
-      roughness: 0.04,
-      metalness: 0.9,
+      color: 0x16222e,
+      roughness: 0.035,
+      metalness: 0.25,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.78,
       side: THREE.DoubleSide,
-      envMapIntensity: 1.6,
+      envMapIntensity: 2.6,
     })
   );
 
-const chromeMat = (): THREE.MeshStandardMaterial => std(0xe8edf2, 0.12, 1);
+const chromeMat = (): THREE.MeshStandardMaterial =>
+  cached('chrome', () => new THREE.MeshStandardMaterial({ color: 0xe8edf2, roughness: 0.12, metalness: 1, envMapIntensity: 2.1 }));
 const rubberMat = (): THREE.MeshStandardMaterial => std(0x101113, 0.9, 0.05);
 const darkPlastic = (): THREE.MeshStandardMaterial => std(0x17191c, 0.75, 0.15);
 
+const geoCache = new Map<string, THREE.BufferGeometry>();
+
+/**
+ * Rounded box with a detail level that matches the part's size, and shared between identical parts.
+ *
+ * Three subdivisions on a 4 cm tail light cost 1764 vertices and look exactly like 324. Small parts
+ * now get one segment, which is where most of the fleet's vertex budget used to go.
+ */
 function rbox(w: number, h: number, d: number, r = 0.03): THREE.BufferGeometry {
-  return new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001));
+  const radius = Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001);
+  const smallest = Math.min(w, h, d);
+  const segments = smallest < 0.3 ? 1 : smallest < 0.9 ? 2 : 3;
+  const key = `rb:${w.toFixed(3)}:${h.toFixed(3)}:${d.toFixed(3)}:${radius.toFixed(3)}:${segments}`;
+  const hit = geoCache.get(key);
+  if (hit) return hit;
+  const g = new RoundedBoxGeometry(w, h, d, segments, radius);
+  geoCache.set(key, g);
+  return g;
+}
+
+/**
+ * Collapse a static model into one mesh per material. Vehicles are built from dozens of small
+ * boxes; drawn separately that is dozens of draw calls each, which is what a phone actually
+ * chokes on. Geometry and materials are untouched, so the result renders identically.
+ */
+export function mergeStaticParts(root: THREE.Object3D): void {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; shadow: boolean; receive: boolean }>();
+  const victims: THREE.Mesh[] = [];
+
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m as unknown as THREE.InstancedMesh).isInstancedMesh) return;
+    if (m.userData.keepSeparate) return;
+    if (Array.isArray(m.material)) return;
+    const mat = m.material as THREE.Material;
+    const g = m.geometry;
+    if (!g.getAttribute('position')) return;
+    victims.push(m);
+    let b = buckets.get(mat);
+    if (!b) {
+      b = { geos: [], shadow: false, receive: false };
+      buckets.set(mat, b);
+    }
+    const baked = g.clone();
+    baked.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld));
+    // merging requires one identical attribute set across the group
+    for (const name of Object.keys(baked.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') baked.deleteAttribute(name);
+    }
+    if (!baked.getAttribute('uv')) {
+      const count = baked.getAttribute('position').count;
+      baked.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    if (!baked.getAttribute('normal')) baked.computeVertexNormals();
+    b.geos.push(baked);
+    b.shadow = b.shadow || m.castShadow;
+    b.receive = b.receive || m.receiveShadow;
+  });
+
+  for (const m of victims) m.removeFromParent();
+  for (const [mat, b] of buckets) {
+    const merged = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+    if (!merged) {
+      // mismatched attributes: fall back to leaving this bucket unmerged
+      b.geos.forEach((g) => {
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.castShadow = b.shadow;
+        mesh.receiveShadow = b.receive;
+        root.add(mesh);
+      });
+      continue;
+    }
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = b.shadow;
+    mesh.receiveShadow = b.receive;
+    root.add(mesh);
+  }
 }
 
 function put(
@@ -950,23 +1037,36 @@ export function buildTrafficCarModel(colorHex: number): THREE.Group {
   const car = new THREE.Group();
   const L = 4.3;
   const W = 1.8;
-  const paint = new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.3, metalness: 0.5, clearcoat: 1, clearcoatRoughness: 0.06 });
+  const share = <T extends THREE.BufferGeometry>(key: string, make: () => T): T => {
+    const hit = geoCache.get(key);
+    if (hit) return hit as T;
+    const g = make();
+    geoCache.set(key, g);
+    return g;
+  };
+  const paint = cached(`carpaint:${colorHex}`, () => new THREE.MeshPhysicalMaterial({ color: colorHex, roughness: 0.32, metalness: 0.16, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.5 }));
 
-  const bodyGeo = extrudeSideProfile(
-    [[0, 0.32], [0, 0.88], [0.4, 0.96], [1.15, 1.0], [1.55, 1.44], [2.75, 1.46], [3.3, 1.02], [4.3, 0.9], [4.3, 0.42], [4.05, 0.3]],
-    W,
-    0.08
-  );
-  bodyGeo.translate(0, 0, L / 2);
+  const bodyGeo = share('car:body', () => {
+    const g = extrudeSideProfile(
+      [[0, 0.32], [0, 0.88], [0.4, 0.96], [1.15, 1.0], [1.55, 1.44], [2.75, 1.46], [3.3, 1.02], [4.3, 0.9], [4.3, 0.42], [4.05, 0.3]],
+      W,
+      0.08
+    );
+    g.translate(0, 0, L / 2);
+    return g;
+  });
   const bodyMesh = new THREE.Mesh(bodyGeo, paint);
   bodyMesh.castShadow = true;
   car.add(bodyMesh);
 
-  const winShape = new THREE.Shape();
-  [[1.62, 1.04], [1.78, 1.42], [2.72, 1.44], [3.22, 1.04]].forEach(([u, v], i) => (i === 0 ? winShape.moveTo(u, v) : winShape.lineTo(u, v)));
-  const winGeo = new THREE.ShapeGeometry(winShape);
-  winGeo.rotateY(Math.PI / 2);
-  winGeo.translate(0, 0, L / 2);
+  const winGeo = share('car:win', () => {
+    const winShape = new THREE.Shape();
+    [[1.62, 1.04], [1.78, 1.42], [2.72, 1.44], [3.22, 1.04]].forEach(([u, v], i) => (i === 0 ? winShape.moveTo(u, v) : winShape.lineTo(u, v)));
+    const g = new THREE.ShapeGeometry(winShape);
+    g.rotateY(Math.PI / 2);
+    g.translate(0, 0, L / 2);
+    return g;
+  });
   const glass = glassMat();
   for (const sx of [-1, 1]) {
     const g = new THREE.Mesh(winGeo, glass);
@@ -983,9 +1083,9 @@ export function buildTrafficCarModel(colorHex: number): THREE.Group {
   rw.rotation.x = 0.7;
   car.add(rw);
 
-  const head = new THREE.MeshStandardMaterial({ color: 0xfff0b0, emissive: 0xfff6c8, emissiveIntensity: 1.6 });
+  const head = cached('carhead', () => new THREE.MeshStandardMaterial({ color: 0xfff0b0, emissive: 0xfff6c8, emissiveIntensity: 1.6 }));
   car.userData.headlight = head;
-  const tail = new THREE.MeshStandardMaterial({ color: 0x8a1111, emissive: 0xff2a1a, emissiveIntensity: 1.1 });
+  const tail = cached('cartail', () => new THREE.MeshStandardMaterial({ color: 0x8a1111, emissive: 0xff2a1a, emissiveIntensity: 1.1 }));
   for (const sx of [-1, 1]) {
     put(car, rbox(0.38, 0.14, 0.08, 0.03), head, sx * 0.62, 0.68, -L / 2 - 0.01, false);
     put(car, rbox(0.4, 0.14, 0.08, 0.03), tail, sx * 0.62, 0.7, L / 2 + 0.01, false);
@@ -996,15 +1096,23 @@ export function buildTrafficCarModel(colorHex: number): THREE.Group {
   put(car, rbox(W * 0.98, 0.18, 0.12, 0.05), darkPlastic(), 0, 0.42, L / 2 + 0.04);
   put(car, rbox(0.5, 0.12, 0.02, 0.01), cached('plate-car', () => new THREE.MeshStandardMaterial({ map: plateTexture('CAR 482'), roughness: 0.5 })), 0, 0.58, L / 2 + 0.07, false);
 
-  const tyreGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 24);
-  tyreGeo.rotateZ(Math.PI / 2);
-  const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 12);
-  rimGeo.rotateZ(Math.PI / 2);
+  const tyreGeo = share('car:tyre', () => {
+    const g = new THREE.CylinderGeometry(0.33, 0.33, 0.24, 20);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
+  const rimGeo = share('car:rim', () => {
+    const g = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 12);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  });
   for (const sx of [-1, 1]) {
     for (const z of [-1.3, 1.25]) {
       put(car, tyreGeo, rubberMat(), sx * (W / 2 - 0.1), 0.33, z);
       put(car, rimGeo, std(0xcfd6de, 0.25, 0.95), sx * (W / 2 - 0.09), 0.33, z, false);
     }
   }
+  // a traffic car never animates, so it can collapse to one mesh per material
+  mergeStaticParts(car);
   return car;
 }

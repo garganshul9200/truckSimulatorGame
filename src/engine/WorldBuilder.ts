@@ -5,9 +5,7 @@ import {
   Batch,
   makeBarn,
   makeBoulderGeometry,
-  makeBroadleafGeometry,
   makeBuilding,
-  makeBushGeometry,
   makeCactusGeometry,
   makeDelineatorGeometry,
   makeFenceGeometry,
@@ -15,11 +13,12 @@ import {
   makeLampGeometry,
   makeLampGlowGeometry,
   makeMountainGeometry,
-  makePineGeometry,
   makePoleGeometry,
   makeSnowbankGeometry,
   makeWarningSign,
 } from './Props';
+import { type ChunkedBatch } from './Props';
+import { windUniforms, foliageMaterial, makeBroadleafGeometry, makeBushGeometry, makeGrassTuftGeometry, makePineGeometry } from './Foliage';
 import { bannerTexture, bayTexture, concreteTexture, groundTextures, hash2, roadTextures, softSprite, waterBump, worldNoise } from './Textures';
 import { buildTrafficCarModel } from './TruckBuilder';
 import type { FacadeKind } from './Textures';
@@ -308,9 +307,35 @@ export function classifyEdges(level: LevelConfig, samples: RouteSample[]): Groun
 
 /* ----------------------------------------------------------------------------------------- terrain */
 
-const STATIONS = [0, 1.3, 5, 15, 80];
+// Control points the terrain profile is authored against.
+const BASE_STATIONS = [0, 1.3, 5, 15, 80];
+// Stations the mesh is actually built on. Resampled from BASE_STATIONS, so the macro shape (and
+// therefore groundY, prop placement and every collision) is unchanged - there are simply enough
+// vertices between 15 m and 80 m for the terrain noise to show as real rolling ground instead of
+// one dead flat quad running to the horizon.
+const STATIONS = [0, 1.3, 3, 5, 8, 11.5, 15, 21, 29, 40, 56, 80];
+/** How strongly broad green patches show through each terrain's ground texture. */
+const VEGETATION: Record<TerrainType, number> = {
+  plains: 0.6,
+  mud: 0.72,
+  mountain: 0.42,
+  desert: 0.16,
+  city: 0,
+  snow: 0,
+};
 const TUNNEL_H = 8.6;
 const TUNNEL_PROFILE = [TUNNEL_H, TUNNEL_H, TUNNEL_H + 2, TUNNEL_H + 9, TUNNEL_H + 30];
+
+/** Read a BASE_STATIONS-indexed profile at an arbitrary lateral distance. */
+function sampleProfile(profile: number[], d: number): number {
+  if (d <= 0) return profile[0];
+  for (let j = 1; j < BASE_STATIONS.length; j++) {
+    if (d <= BASE_STATIONS[j]) {
+      return lerp(profile[j - 1], profile[j], (d - BASE_STATIONS[j - 1]) / (BASE_STATIONS[j] - BASE_STATIONS[j - 1]));
+    }
+  }
+  return profile[profile.length - 1];
+}
 
 function stationHeights(wallW: number, cliffW: number, tunW: number, tunRaw: number, valley: boolean): number[] {
   const open = valley ? [-0.25, -0.5, -3.2, -9, -26] : [-0.25, -0.35, -0.7, -1.4, -2.0];
@@ -318,12 +343,13 @@ function stationHeights(wallW: number, cliffW: number, tunW: number, tunRaw: num
   const cliff = [-0.25, -0.3, -9, -26, -48];
   const w = clamp(wallW, 0, 1);
   const c = clamp(cliffW, 0, 1 - w);
-  return open.map((o, j) => {
+  const base = open.map((o, j) => {
     const h = o * (1 - w - c) + wall[j] * w + cliff[j] * c;
     // the roof over the road (stations 0 and 1.3) only exists over the lined tunnel => a sharp portal face;
     // further out the hillside rises smoothly toward the tunnel mouth
     return lerp(h, TUNNEL_PROFILE[j], clamp(j <= 1 ? tunRaw : tunW, 0, 1));
   });
+  return STATIONS.map((d) => sampleProfile(base, d));
 }
 
 function interpStation(h: number[], d: number): number {
@@ -559,7 +585,8 @@ export function buildWorldForLevel(
     disposables.push(rg, rm);
 
     // terrain skirt (10 columns per sample: 5 left, 5 right)
-    const C = 10;
+    const K = STATIONS.length;
+    const C = K * 2; // both verges, far edge -> road -> far edge
     const sPos: number[] = [];
     const sUv: number[] = [];
     const sCol: number[] = [];
@@ -572,8 +599,8 @@ export function buildWorldForLevel(
       let py = 0;
       let pz = 0;
       for (let c = 0; c < C; c++) {
-        const side = c < 5 ? -1 : 1;
-        const j = c < 5 ? 4 - c : c - 5;
+        const side = c < K ? -1 : 1;
+        const j = c < K ? K - 1 - c : c - K;
         let d = STATIONS[j];
         d = Math.min(d, side < 0 ? maxOutL[i] : maxOutR[i]);
         const lat = side * (half + d);
@@ -584,16 +611,33 @@ export function buildWorldForLevel(
         if (c > 0) arc += Math.hypot(x - px, y - py, z - pz);
         px = x; py = y; pz = z;
         sUv.push(s.dist * 0.08, arc * 0.08);
+        // three scales of noise: fine grain, metre-scale mottling and broad patches. The broad
+        // layer is what stops distant ground from flattening into one colour as mips kick in.
         const nz = worldNoise(x * 0.6, z * 0.6, seed);
-        let shade = terrain === 'snow' ? 0.94 + 0.08 * nz : 0.8 + 0.38 * nz;
+        const nMeso = worldNoise(x * 0.3, z * 0.3, seed + 7.7);
+        const nMacro = worldNoise(x * 0.11, z * 0.11, seed + 3.1);
+        let shade = terrain === 'snow' ? 0.9 + 0.1 * nz : 0.66 + 0.26 * nz + 0.26 * nMacro;
         if (y < s.point.y - 6) shade *= 0.82;
-        sCol.push(shade, shade, shade);
+        let cr = shade;
+        let cg = shade;
+        let cb = shade;
+        const vegetation = VEGETATION[terrain];
+        if (vegetation > 0) {
+          const veg = clamp((nMacro * 0.62 + nMeso * 0.38 - 0.34) * 2.3, 0, 1) * vegetation;
+          cr *= lerp(1, 0.68, veg);
+          cg *= lerp(1, 1.1, veg);
+          cb *= lerp(1, 0.72, veg);
+          const bare = clamp((0.44 - nMeso) * 2.4, 0, 1) * 0.45;
+          cr *= lerp(1, 1.16, bare);
+          cb *= lerp(1, 0.76, bare);
+        }
+        sCol.push(cr, cg, cb);
       }
       if (i < b) {
         const base = (i - a) * C;
         for (let c = 0; c < C - 1; c++) {
           // keep the strip above the road open where the tunnel starts / ends (the portal wall frames the opening)
-          if (c === 4 && s.isTunnel !== samples[i + 1].isTunnel) continue;
+          if (c === K - 1 && s.isTunnel !== samples[i + 1].isTunnel) continue;
           sIdx.push(base + c, base + c + C, base + c + 1, base + c + 1, base + c + C, base + c + C + 1);
         }
       }
@@ -778,24 +822,25 @@ export function buildWorldForLevel(
   const desertTint = level.terrain === 'desert';
 
   const foliageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+  const plantMat = foliageMaterial(); // alpha-cut leaves / needles / grass (shared atlas)
   const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, color: desertTint ? 0xd49a6a : 0xffffff });
   const lampMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.6 });
   const lampGlow = new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffe9a0, emissiveIntensity: night ? 3.2 : 0.8 });
   const mountainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, side: THREE.DoubleSide, fog: true });
-  disposables.push(foliageMat, rockMat, lampMat, lampGlow, mountainMat);
+  disposables.push(foliageMat, plantMat, rockMat, lampMat, lampGlow, mountainMat);
 
-  const pines = [0, 1, 2].map((i) => new Batch(makePineGeometry(i * 7 + 1, false), foliageMat));
-  const snowPines = [0, 1, 2].map((i) => new Batch(makePineGeometry(i * 7 + 3, true), foliageMat));
-  const leafy = [0, 1, 2].map((i) => new Batch(makeBroadleafGeometry(i * 9 + 2), foliageMat));
+  const pines = [0, 1, 2].map((i) => new Batch(makePineGeometry(i * 7 + 1, false, quality), plantMat));
+  const snowPines = [0, 1, 2].map((i) => new Batch(makePineGeometry(i * 7 + 3, true, quality), plantMat));
+  const leafy = [0, 1, 2].map((i) => new Batch(makeBroadleafGeometry(i * 9 + 2, quality), plantMat));
   const boulders = [0, 1, 2].map((i) => new Batch(makeBoulderGeometry(i * 11 + 5), rockMat));
-  const bushes = [0, 1].map((i) => new Batch(makeBushGeometry(i * 5 + 1), foliageMat, false));
+  const bushes = [0, 1].map((i) => new Batch(makeBushGeometry(i * 5 + 1), plantMat, false));
   const cacti = new Batch(makeCactusGeometry(), foliageMat);
   const lamps = new Batch(makeLampGeometry(), lampMat, false);
   const lampGlows = new Batch(makeLampGlowGeometry(), lampGlow, false);
   const poles = new Batch(makePoleGeometry(), foliageMat, false);
   const fences = new Batch(makeFenceGeometry(), foliageMat, false);
   const snowBanks = new Batch(makeSnowbankGeometry(3), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 }), false);
-  const peaks = [0, 1, 2, 3].map((i) => new Batch(makeMountainGeometry(i * 13 + 4, desertTint, level.terrain === 'snow' || level.weather === 'snow'), mountainMat, false));
+  const peaks = [0, 1, 2, 3].map((i) => new Batch(makeMountainGeometry(i * 13 + 4, desertTint, level.terrain === 'snow' || level.weather === 'snow', quality), mountainMat, false));
   const poleSpots: THREE.Vector3[] = [];
   const buildingGroup = new THREE.Group();
   group.add(buildingGroup);
@@ -956,6 +1001,46 @@ export function buildWorldForLevel(
       }
     }
   }
+
+  /* ---- verge grass ----------------------------------------------------------------------------
+   * Dense tufts along the roadside: the single biggest cure for "flat green band" ground. Placed
+   * from hash noise rather than rand(), so adding or tuning it can never shift prop or obstacle
+   * placement (and therefore never changes collisions).
+   */
+  const grassTufts = [0, 1, 2].map((i) => new Batch(makeGrassTuftGeometry(i * 3 + 1, false), plantMat, false));
+  const dryTufts = [0, 1].map((i) => new Batch(makeGrassTuftGeometry(i * 3 + 2, true), plantMat, false));
+  if (quality !== 'low') {
+    const grassStep = quality === 'high' ? 1 : 2;
+    const perSample = quality === 'high' ? 4 : 2;
+    for (let i = 4; i < n - 6; i += grassStep) {
+      const s2 = samples[i];
+      if (s2.isBridge || s2.isTunnel) continue;
+      if (s2.terrain === 'city' || s2.terrain === 'snow') continue;
+      const arid = s2.terrain === 'desert';
+      const half = s2.width / 2;
+      for (const side of [-1, 1]) {
+        if ((side < 0 ? gw.cliffL[i] : gw.cliffR[i]) > 0.3) continue;
+        for (let k = 0; k < perSample; k++) {
+          const h1 = hash2(i * 3 + k, side * 11, seed);
+          const h2 = hash2(i * 5 + k, side * 17 + 3, seed);
+          if (arid && h1 > 0.45) continue; // desert is sparse
+          const d = 0.55 + h1 * 6.5;
+          const x = s2.point.x + s2.right.x * side * (half + d) + s2.tangent.x * (h2 - 0.5) * 1.6;
+          const z = s2.point.z + s2.right.z * side * (half + d) + s2.tangent.z * (h2 - 0.5) * 1.6;
+          if (routeBlocked(x, z, 0.3, i, 10)) continue;
+          const y = groundY(i, side, d, x, z);
+          const sc = 0.46 + h2 * 0.46;
+          const dryHere = arid ? h1 > 0.25 : s2.terrain === 'mountain' ? h1 > 0.55 : h1 > 0.88;
+          const batch = dryHere ? dryTufts[Math.floor(h2 * dryTufts.length) % dryTufts.length] : grassTufts[Math.floor(h2 * grassTufts.length) % grassTufts.length];
+          batch.add(x, y - 0.04, z, h1 * 6.28, sc, sc * (0.8 + h1 * 0.5), sc);
+        }
+      }
+    }
+  }
+
+  // ground cover lives in chunks so it can be dropped once it is well behind the truck
+  const grassChunks: ChunkedBatch[] = [];
+  for (const b of [...grassTufts, ...dryTufts]) grassChunks.push(...b.buildChunked(group, 44));
 
   const scenery = [...pines, ...snowPines, ...leafy, ...boulders, ...bushes, cacti, lamps, lampGlows, poles, fences, snowBanks, ...peaks];
   scenery.forEach((b) => b.build(group));
@@ -1210,8 +1295,20 @@ export function buildWorldForLevel(
 
   /* ---- per-frame update ---- */
   let elapsed = 0;
+  const GRASS_VIEW = 78; // metres; beyond this a tuft is a couple of pixels and not worth the fill
+  const GRASS_VIEW_SQ = GRASS_VIEW * GRASS_VIEW;
+  // stronger air in bad weather, still air in a city street
+  const windStrength =
+    level.weather === 'snow' ? 1.5 : level.weather === 'rain' ? 1.35 : level.terrain === 'city' ? 0.5 : 1;
   const update = (dt: number, focus: THREE.Vector3, camera: THREE.Camera): void => {
     elapsed += dt;
+    windUniforms.uWindTime.value = elapsed;
+    windUniforms.uWindAmp.value = windStrength;
+    for (const c of grassChunks) {
+      const dx = c.cx - focus.x;
+      const dz = c.cz - focus.z;
+      c.mesh.visible = dx * dx + dz * dz < GRASS_VIEW_SQ;
+    }
     sky.update(camera.position, dt);
     sun.position.copy(focus).addScaledVector(atm.sunDir, 120);
     sun.target.position.copy(focus);

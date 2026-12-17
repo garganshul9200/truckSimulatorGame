@@ -34,7 +34,7 @@ export const AD_RULES = {
   /** No interstitials until the player has finished this many missions in total (good first impression). */
   interstitialAfterMissions: 3,
   /** Show at most one interstitial per this many mission results. */
-  interstitialEveryNResults: 3,
+  interstitialEveryNResults: 2,
   /** Minimum seconds between two interstitials. */
   interstitialMinGapSec: 120,
   /** Skip the interstitial if the player watched a rewarded ad this recently (they already "paid"). */
@@ -42,5 +42,5 @@ export const AD_RULES = {
   /** Daily cap of "free coins" rewarded ads in the Rewards screen. */
   freeCoinsPerDay: 5,
   /** Coins for one "free coins" rewarded ad. */
-  freeCoinsAmount: 300,
+  freeCoinsAmount: 150,
 };

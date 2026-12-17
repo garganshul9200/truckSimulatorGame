@@ -12,6 +12,12 @@ const _e = new THREE.Euler();
 const _p = new THREE.Vector3();
 const _s = new THREE.Vector3();
 
+export interface ChunkedBatch {
+  mesh: THREE.InstancedMesh;
+  cx: number;
+  cz: number;
+}
+
 export class Batch {
   private readonly matrices: THREE.Matrix4[] = [];
   constructor(
@@ -42,6 +48,38 @@ export class Batch {
     mesh.frustumCulled = false; // instances span the whole route
     parent.add(mesh);
     return mesh;
+  }
+
+  /**
+   * Build as a grid of chunks instead of one route-long mesh, so each chunk can be culled on its
+   * own. Used for ground cover, which is far too numerous to keep drawing once it is behind you.
+   */
+  buildChunked(parent: THREE.Object3D, chunkSize: number): ChunkedBatch[] {
+    const grid = new Map<string, THREE.Matrix4[]>();
+    for (const m of this.matrices) {
+      const key = `${Math.floor(m.elements[12] / chunkSize)},${Math.floor(m.elements[14] / chunkSize)}`;
+      const list = grid.get(key);
+      if (list) list.push(m);
+      else grid.set(key, [m]);
+    }
+    const out: ChunkedBatch[] = [];
+    for (const list of grid.values()) {
+      const mesh = new THREE.InstancedMesh(this.geometry, this.material, list.length);
+      let cx = 0;
+      let cz = 0;
+      list.forEach((m, i) => {
+        mesh.setMatrixAt(i, m);
+        cx += m.elements[12];
+        cz += m.elements[14];
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.castShadow = this.castShadow;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false; // visibility is driven by distance below
+      parent.add(mesh);
+      out.push({ mesh, cx: cx / list.length, cz: cz / list.length });
+    }
+    return out;
   }
 }
 
@@ -249,32 +287,78 @@ export function makeGuardPostGeometry(): THREE.BufferGeometry {
 }
 
 /** Large background mountain: displaced cone with rock -> forest -> snow vertex colours. */
-export function makeMountainGeometry(seed: number, desert: boolean, snowy: boolean): THREE.BufferGeometry {
-  const g = new THREE.ConeGeometry(1, 1, 36, 14, true);
+export function makeMountainGeometry(
+  seed: number,
+  desert: boolean,
+  snowy: boolean,
+  detail: 'low' | 'medium' | 'high' = 'high'
+): THREE.BufferGeometry {
+  // ridge count is what sells the silhouette, so spend segments radially before vertically
+  const radial = detail === 'low' ? 34 : detail === 'medium' ? 44 : 56;
+  const vertical = detail === 'low' ? 13 : detail === 'medium' ? 17 : 22;
+  const g = new THREE.ConeGeometry(1, 1, radial, vertical, true);
   g.translate(0, 0.5, 0);
   const pos = g.getAttribute('position');
+
+  // Fractal ridges. A single low-frequency wobble gives a smooth cone that reads as a paper
+  // triangle on the horizon; stacking octaves and cutting erosion gullies gives a real skyline.
+  const ridgeAt = (a: number, y: number): number => {
+    let k = 1;
+    k += 0.3 * Math.sin(a * 3 + seed);
+    k += 0.17 * Math.sin(a * 6.3 - seed * 1.7);
+    k += 0.1 * Math.sin(a * 11.1 + seed * 0.6);
+    k += 0.055 * Math.sin(a * 21.7 - seed * 2.3);
+    k += 0.09 * (hash2(Math.round(a * 14), Math.round(y * 18), seed) - 0.5);
+    // gullies deepen towards the base, where water would have cut them
+    const gully = Math.sin(a * 8.5 + seed * 3) * Math.sin(a * 3.2 - seed);
+    k -= 0.11 * Math.max(0, gully) * (1 - y) * (1 - y);
+    // shoulders flare out near the foot
+    k *= 1 + 0.26 * Math.pow(1 - y, 2.2);
+    return k;
+  };
+
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const a = Math.atan2(z, x);
-    const ridge = 1 + 0.28 * Math.sin(a * 4 + seed) + 0.14 * Math.sin(a * 9 + seed * 2) + 0.1 * (hash2(Math.round(a * 8), Math.round(y * 14), seed) - 0.5);
-    const k = ridge * (1 + 0.1 * Math.sin(y * 18 + a * 3));
-    pos.setXYZ(i, x * k, y + 0.04 * Math.sin(a * 7 + seed) * (1 - y), z * k);
+    const k = ridgeAt(a, y);
+    // vertical relief: benches and crags rather than a straight profile
+    const dy =
+      0.035 * Math.sin(a * 7 + seed) * (1 - y) +
+      0.022 * Math.sin(y * 23 + a * 4 + seed * 2) +
+      0.03 * (hash2(Math.round(a * 11), Math.round(y * 26), seed + 5) - 0.5);
+    pos.setXYZ(i, x * k, Math.min(1, Math.max(0, y + dy)), z * k);
   }
   g.computeVertexNormals();
+
   return colored(g, (x, y, z, _nx, ny) => {
+    const a = Math.atan2(z, x);
     const n = hash2(Math.round(x * 20), Math.round(z * 20), seed);
+    const fine = hash2(Math.round(x * 60), Math.round(z * 60), seed + 11);
+    // ny is the upward component of the face normal: low = cliff, high = ledge
+    const steep = 1 - Math.min(1, Math.max(0, ny));
     let c: THREE.Color;
     if (desert) {
-      c = new THREE.Color(0xa87a50).lerp(new THREE.Color(0xc99a6a), y).multiplyScalar(0.8 + 0.3 * n);
-    } else if (y < 0.22 && !snowy) {
-      c = new THREE.Color(0x3d5a37).multiplyScalar(0.8 + 0.4 * n);
+      c = new THREE.Color(0x8d6440).lerp(new THREE.Color(0xd2a675), y * 0.8 + fine * 0.2);
+      c.lerp(new THREE.Color(0x6b4a2e), steep * 0.45);
+    } else if (y < 0.26 - n * 0.05 && !snowy) {
+      // forested skirt
+      c = new THREE.Color(0x2f4a30).lerp(new THREE.Color(0x44603f), fine);
+      c.lerp(new THREE.Color(0x5d5b54), steep * 0.55);
     } else {
-      c = new THREE.Color(0x6a6c70).lerp(new THREE.Color(0x8e8c88), y).multiplyScalar(0.75 + 0.35 * n);
+      c = new THREE.Color(0x585d64).lerp(new THREE.Color(0x8d9099), y * 0.55 + fine * 0.45);
+      c.lerp(new THREE.Color(0x3c4046), steep * 0.5); // cliffs read darker
     }
-    const snowLine = snowy ? 0.25 : 0.62;
-    if (!desert) c.lerp(new THREE.Color(0xf4f7fb), smoothstep(snowLine, snowLine + 0.14, y + (ny - 0.5) * 0.12 + (n - 0.5) * 0.08));
+    c.multiplyScalar(0.82 + 0.3 * n);
+    if (!desert) {
+      // snow settles on ledges and in gullies, not on vertical rock
+      const snowLine = snowy ? 0.2 : 0.58;
+      const lie = (1 - steep) * 0.9 + 0.1;
+      const wobble = (n - 0.5) * 0.1 + Math.sin(a * 5 + seed) * 0.035;
+      const cover = smoothstep(snowLine + wobble, snowLine + wobble + 0.17, y) * lie;
+      c.lerp(new THREE.Color(0xeef3fa), Math.min(1, cover * 1.15));
+    }
     return c;
   });
 }

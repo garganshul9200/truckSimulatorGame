@@ -43,6 +43,10 @@ const LAUNCH_ACCEL: Record<TruckModel, number> = {
   medium: 1.35,
   heavy: 1.0,
 };
+/** Share of tyre grip each class can turn into drive (6x6 heavies drive more wheels than vans). */
+const TRACTION_FACTOR: Record<TruckModel, number> = { small: 0.6, medium: 0.7, heavy: 0.95 };
+/** Minimum net pull (m/s^2) at full throttle inside a mud pit, so no truck gets permanently stuck. */
+const MUD_CRAWL_ACCEL = 0.25;
 const WHEEL_RADIUS: Record<TruckModel, number> = { small: 0.44, medium: 0.52, heavy: 0.62 };
 
 export class GameEngine {
@@ -56,6 +60,7 @@ export class GameEngine {
   private settings: SettingsData;
   private stats: EffectiveTruckStats;
   private model: TruckModel;
+  private baseEnginePower: number;
   private diff: DifficultyProfile;
   private lastFailMode: PendingFail['mode'] | null = null;
   private lastFailReason = '';
@@ -170,6 +175,7 @@ export class GameEngine {
     this.cameraMode = params.settings.defaultCamera;
     this.stats = getEffectiveTruckStats(params.truckId, params.upgrades, params.customisation);
     this.wheelbase = TRUCKS[params.truckId].baseStats.wheelbase;
+    this.baseEnginePower = TRUCKS[params.truckId].baseStats.enginePower;
     this.totalMass = this.stats.massKg + this.level.cargoWeightTons * 1000 + (this.level.hasTrailer ? 2500 : 0);
     this.lastTerrain = this.level.terrain;
 
@@ -588,11 +594,21 @@ export class GameEngine {
     const maxRev = this.stats.maxReverseKmh / 3.6;
     const absV = Math.abs(this.speed);
     const pEff = this.stats.powerKw * 1000 * 0.82;
-    const aLimit = LAUNCH_ACCEL[this.model] * clamp(Math.pow(8500 / mass, 0.25), 0.6, 1.2);
+    // Engine upgrades raise launch pull too (not only top speed), up to +30% at max level.
+    const engineUpgradeFactor = clamp(this.stats.enginePower / this.baseEnginePower, 1, 1.3);
+    const aLimit = LAUNCH_ACCEL[this.model] * clamp(Math.pow(8500 / mass, 0.25), 0.6, 1.2) * engineUpgradeFactor;
     const aPower = pEff / (Math.max(absV, 1.0) * mass);
     const slopeAlong = this.gear === 'R' ? -slopeSin : slopeSin;
-    let aEng = Math.min(aPower, 0.3 * G, aLimit + G * Math.max(0, slopeAlong));
-    const aTraction = surfaceGrip * G * (this.model === 'heavy' ? 0.95 : 0.6);
+    // aLimit is the *net* launch feel. The drivetrain must also overcome rolling resistance, otherwise
+    // heavy trucks (aLimit ~0.8) could never move in mud pits where rolling drag is ~1.5 m/s^2.
+    const rollingResist = rollingDrag * G;
+    const aNet = Math.min(0.3 * G, aLimit + G * Math.max(0, slopeAlong)) * (this.gear === 'R' ? 0.55 : 1);
+    let aEng = Math.min(aPower, aNet + rollingResist);
+    let aTraction = surfaceGrip * G * TRACTION_FACTOR[this.model];
+    // never a soft-lock: at full throttle any truck can at least crawl forward out of a mud pit, even uphill
+    if (sample.isMudPit) {
+      aTraction = Math.max(aTraction, (rollingResist + G * Math.max(0, slopeAlong) + MUD_CRAWL_ACCEL) / 0.85);
+    }
     let wheelspin = false;
     if (aEng > aTraction) { aEng = aTraction * 0.85; wheelspin = this.throttleApplied > 0.5; }
     aEng *= this.throttleApplied;
@@ -604,7 +620,7 @@ export class GameEngine {
       if (this.speed > maxFwd) accel -= (this.speed - maxFwd) * 1.2;
     } else if (this.gear === 'R' && !this.shiftingTo) {
       const limiter = clamp((maxRev + this.speed) / (0.15 * maxRev), 0, 1);
-      accel -= aEng * 0.55 * limiter;
+      accel -= aEng * limiter; // reverse gear reduction is already applied in aNet
       if (-this.speed > maxRev) accel += (-this.speed - maxRev) * 1.5;
     }
     const prevSpeed = this.speed;
